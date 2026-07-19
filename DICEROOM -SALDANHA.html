@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sala de Dados &mdash; RPG Dice Room</title>
+
+<!-- ============================================================
+     Fontes: Cinzel (display, gótico/ritual) + EB Garamond (corpo,
+     atmosfera literária) + JetBrains Mono (números/resultados)
+     ============================================================ -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;900&family=Cinzel+Decorative:wght@700;900&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+
+<!-- PeerJS: camada WebRTC que faz o trabalho pesado de sinalização.
+     Carregado do CDN público — necessário para o P2P funcionar. -->
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+<style>
+/* =================================================================
+   TOKENS DE DESIGN
+   Paleta: câmara sem luz, mofo fosforescente, sangue seco ao fundo.
+   ================================================================= */
+:root{
+  --void:        #050806;
+  --void-2:      #080f0c;
+  --panel:       #0d1613;
+  --panel-2:     #101c18;
+  --line:        #1c2e28;
+  --teal:        #3ddbc0;
+  --teal-dim:    #1c6b5c;
+  --teal-ghost:  rgba(61,219,192,0.08);
+  --fog:         rgba(140,200,185,0.05);
+  --text-fog:    #cfe9e0;
+  --text-dim:    #6c8a81;
+  --text-faint:  #3d5851;
+  --blood:       #7a2020;
+  --blood-bright:#c23838;
+  --gold-rot:    #8a7a3d;
+  --shadow-deep: 0 20px 60px rgba(0,0,0,0.7);
+  --font-display: 'Cinzel', serif;
+  --font-ritual: 'Cinzel Decorative', serif;
+  --font-body: 'EB Garamond', serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+*{ box-sizing:border-box; }
+html,body{
+  margin:0; padding:0; height:100%;
+  background:var(--void);
+  color:var(--text-fog);
+  font-family:var(--font-body);
+  overflow-x:hidden;
+}
+body{ min-height:100vh; position:relative; }
+
+/* respeita prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce){
+  *{ animation-duration:0.01ms !important; animation-iteration-count:1 !important; transition-duration:0.01ms !important; }
+}
+
+::selection{ background:var(--teal-dim); color:#fff; }
+::-webkit-scrollbar{ width:8px; height:8px; }
+::-webkit-scrollbar-track{ background:var(--void-2); }
+::-webkit-scrollbar-thumb{ background:var(--line); border-radius:4px; }
+::-webkit-scrollbar-thumb:hover{ background:var(--teal-dim); }
+
+button{ font-family:inherit; cursor:pointer; }
+input, select{ font-family:inherit; }
+
+/* ============ NÉVOA / VINHETA AMBIENTE (elemento assinatura) ============
+   Camadas de névoa lentas em canvas + vinheta radial escura simulando
+   uma sala mal iluminada. Fica atrás de tudo, fixo. */
+#fog-canvas{
+  position:fixed; inset:0; width:100%; height:100%;
+  z-index:0; pointer-events:none; opacity:0.55; mix-blend-mode:screen;
+}
+.vignette{
+  position:fixed; inset:0; z-index:1; pointer-events:none;
+  background:
+    radial-gradient(ellipse at 50% 40%, transparent 0%, transparent 35%, rgba(0,0,0,0.55) 85%, rgba(0,0,0,0.85) 100%);
+}
+.grain{
+  position:fixed; inset:0; z-index:1; pointer-events:none; opacity:0.05;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.app-root{ position:relative; z-index:2; min-height:100vh; }
+
+/* ============================= LANDING ============================= */
+#screen-landing{
+  min-height:100vh; display:flex; align-items:center; justify-content:center;
+  padding:32px 16px;
+}
+.landing-card{
+  width:100%; max-width:460px;
+  background:linear-gradient(180deg, var(--panel), var(--void-2));
+  border:1px solid var(--line);
+  border-radius:6px;
+  box-shadow:var(--shadow-deep), 0 0 90px rgba(61,219,192,0.05) inset;
+  padding:40px 34px 32px;
+  position:relative;
+}
+.landing-card::before{
+  content:""; position:absolute; inset:0; border-radius:6px; padding:1px;
+  background:linear-gradient(160deg, rgba(61,219,192,0.25), transparent 40%, transparent 70%, rgba(122,32,32,0.25));
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  pointer-events:none;
+}
+.brand{ text-align:center; margin-bottom:6px; }
+.brand .glyph{
+  font-size:34px; display:block; margin-bottom:6px; letter-spacing:4px;
+  color:var(--teal); text-shadow:0 0 18px rgba(61,219,192,0.55);
+}
+.brand h1{
+  font-family:var(--font-ritual); font-weight:900; font-size:28px; margin:0;
+  letter-spacing:2px; color:var(--text-fog);
+  text-shadow:0 0 24px rgba(61,219,192,0.25);
+}
+.brand .sub{
+  display:block; margin-top:6px; font-family:var(--font-display);
+  font-size:11px; letter-spacing:4px; text-transform:uppercase;
+  color:var(--text-dim);
+}
+hr.rule{
+  border:none; height:1px; margin:22px 0;
+  background:linear-gradient(90deg, transparent, var(--line), transparent);
+}
+
+.field{ margin-bottom:18px; }
+.field label{
+  display:block; font-family:var(--font-display); font-size:11px;
+  letter-spacing:2px; text-transform:uppercase; color:var(--text-dim);
+  margin-bottom:8px;
+}
+.field input[type=text]{
+  width:100%; background:var(--void-2); border:1px solid var(--line);
+  color:var(--text-fog); padding:11px 12px; border-radius:4px; font-size:16px;
+  font-family:var(--font-body); transition:border-color .2s, box-shadow .2s;
+}
+.field input[type=text]:focus{
+  outline:none; border-color:var(--teal-dim);
+  box-shadow:0 0 0 3px rgba(61,219,192,0.12);
+}
+.field input.invalid{ border-color:var(--blood-bright); }
+.hint{ font-size:12px; color:var(--text-faint); margin-top:6px; }
+.hint.error{ color:var(--blood-bright); }
+
+.color-grid{ display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
+.swatch{
+  width:100%; aspect-ratio:1; border-radius:50%; border:2px solid transparent;
+  position:relative; transition:transform .15s, border-color .15s; background:#333;
+}
+.swatch:hover{ transform:scale(1.08); }
+.swatch.selected{ border-color:#fff; box-shadow:0 0 0 3px rgba(255,255,255,0.15), 0 0 16px currentColor; }
+.swatch.selected::after{
+  content:"✓"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  color:#000; font-size:14px; font-weight:700; text-shadow:none;
+}
+
+.avatar-preview{
+  width:64px; height:64px; border-radius:50%; margin:4px auto 4px;
+  display:flex; align-items:center; justify-content:center;
+  font-family:var(--font-display); font-weight:700; font-size:22px; color:#0a0a0a;
+  border:2px solid rgba(255,255,255,0.25);
+  box-shadow:0 0 24px currentColor;
+}
+
+.btn{
+  width:100%; padding:13px 16px; border-radius:4px; border:1px solid var(--line);
+  background:var(--panel-2); color:var(--text-fog); font-family:var(--font-display);
+  font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:600;
+  transition:all .18s; margin-bottom:12px;
+}
+.btn:hover{ border-color:var(--teal-dim); background:#132420; }
+.btn:disabled{ opacity:0.4; cursor:not-allowed; }
+.btn-primary{
+  background:linear-gradient(180deg, #164338, #0f2b24);
+  border-color:var(--teal-dim); color:#eafff9;
+  box-shadow:0 0 22px rgba(61,219,192,0.18);
+}
+.btn-primary:hover{ box-shadow:0 0 30px rgba(61,219,192,0.32); }
+.btn-danger{
+  background:linear-gradient(180deg,#3a1414,#240b0b); border-color:var(--blood);
+  color:#ffe4e0;
+}
+.btn-danger:hover{ box-shadow:0 0 22px rgba(194,56,56,0.3); }
+.btn-ghost{ background:transparent; }
+.btn-small{ width:auto; padding:8px 14px; font-size:11px; margin-bottom:0; }
+
+.divider-or{
+  text-align:center; color:var(--text-faint); font-family:var(--font-display);
+  font-size:11px; letter-spacing:3px; margin:18px 0; position:relative;
+}
+
+.join-row{ display:flex; gap:8px; }
+.join-row input{ flex:1; text-transform:uppercase; letter-spacing:3px; text-align:center; font-family:var(--font-mono); }
+
+/* ============================= APP SHELL ============================= */
+#screen-app{ display:none; min-height:100vh; flex-direction:column; }
+.topbar{
+  display:flex; align-items:center; justify-content:space-between; gap:16px;
+  padding:14px 22px; border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg, rgba(13,22,19,0.9), rgba(8,15,12,0.7));
+  backdrop-filter:blur(6px); flex-wrap:wrap;
+}
+.topbar-left{ display:flex; align-items:center; gap:14px; }
+.topbar-left .glyph{ font-size:20px; color:var(--teal); text-shadow:0 0 14px rgba(61,219,192,0.5); }
+.topbar h2{ font-family:var(--font-ritual); font-size:18px; margin:0; letter-spacing:1px; }
+.room-chip{
+  display:flex; align-items:center; gap:8px; background:var(--void-2);
+  border:1px solid var(--line); border-radius:20px; padding:6px 8px 6px 14px;
+}
+.room-chip .code{ font-family:var(--font-mono); letter-spacing:3px; font-size:14px; color:var(--teal); }
+.room-chip button{
+  background:var(--panel-2); border:1px solid var(--line); color:var(--text-dim);
+  border-radius:14px; padding:5px 11px; font-size:11px; font-family:var(--font-display); letter-spacing:1px;
+}
+.room-chip button:hover{ color:var(--teal); border-color:var(--teal-dim); }
+.me-badge{ display:flex; align-items:center; gap:8px; font-family:var(--font-display); font-size:12px; letter-spacing:1px; }
+.me-badge .dot{ width:10px; height:10px; border-radius:50%; box-shadow:0 0 8px currentColor; }
+.gm-tag{
+  font-size:9px; letter-spacing:2px; padding:2px 7px; border-radius:10px;
+  background:rgba(194,56,56,0.15); border:1px solid var(--blood); color:#ffb4b4;
+}
+.conn-state{ font-size:11px; color:var(--text-dim); display:flex; align-items:center; gap:6px; }
+.conn-state .pip{ width:7px; height:7px; border-radius:50%; background:var(--teal); box-shadow:0 0 6px var(--teal); }
+.conn-state.offline .pip{ background:var(--blood-bright); box-shadow:0 0 6px var(--blood-bright); animation:pulse-bad 1s infinite; }
+@keyframes pulse-bad{ 50%{ opacity:0.3; } }
+
+.layout{
+  flex:1; display:grid; gap:16px; padding:16px 20px 26px;
+  grid-template-columns:230px minmax(0,1fr) 320px;
+}
+@media (max-width: 1080px){
+  .layout{ grid-template-columns:1fr; }
+}
+
+.panel{
+  background:linear-gradient(180deg, var(--panel), var(--void-2));
+  border:1px solid var(--line); border-radius:6px; padding:16px;
+  display:flex; flex-direction:column; min-height:0;
+}
+.panel h3{
+  font-family:var(--font-display); font-size:12px; letter-spacing:2px; text-transform:uppercase;
+  color:var(--text-dim); margin:0 0 12px; display:flex; align-items:center; justify-content:space-between;
+}
+.panel h3 .count{ color:var(--teal); }
+
+/* ===== Sidebar: jogadores ===== */
+.player-list{ display:flex; flex-direction:column; gap:8px; overflow-y:auto; max-height:280px; }
+.player-row{
+  display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:5px;
+  background:var(--void-2); border:1px solid transparent; transition:border-color .15s;
+}
+.player-row:hover{ border-color:var(--line); }
+.p-avatar{
+  width:28px; height:28px; border-radius:50%; flex-shrink:0;
+  display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700;
+  color:#0a0a0a; box-shadow:0 0 8px currentColor;
+}
+.p-info{ flex:1; min-width:0; }
+.p-name{ font-size:13px; font-weight:600; color:var(--text-fog); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.p-status{ font-size:10px; color:var(--text-faint); }
+.p-kick{
+  background:transparent; border:1px solid var(--line); color:var(--text-faint);
+  border-radius:4px; font-size:10px; padding:3px 6px;
+}
+.p-kick:hover{ color:var(--blood-bright); border-color:var(--blood); }
+
+/* ===== GM Panel ===== */
+.gm-panel{ margin-top:16px; padding-top:14px; border-top:1px dashed var(--line); }
+.gm-panel .btn{ font-size:11px; padding:9px 12px; }
+.lock-row{ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; font-size:12px; color:var(--text-dim); }
+.toggle{ position:relative; width:38px; height:20px; background:var(--void-2); border:1px solid var(--line); border-radius:10px; }
+.toggle.on{ background:var(--teal-dim); }
+.toggle::after{ content:""; position:absolute; top:1px; left:1px; width:16px; height:16px; border-radius:50%; background:#cfe9e0; transition:transform .2s; }
+.toggle.on::after{ transform:translateX(18px); background:#fff; }
+
+/* ===== Centro: mesa de rolagem ===== */
+.center-col{ display:flex; flex-direction:column; gap:16px; min-width:0; }
+.dice-tray{ padding:20px; }
+.dice-grid{
+  display:grid; grid-template-columns:repeat(auto-fit, minmax(78px,1fr)); gap:12px; margin-bottom:18px;
+}
+.die-btn{
+  position:relative; aspect-ratio:1; border-radius:10px; border:1px solid var(--line);
+  background:var(--void-2); display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:4px; transition:transform .12s, box-shadow .2s, border-color .2s; overflow:hidden;
+}
+.die-btn .face{ font-family:var(--font-display); font-weight:700; font-size:20px; }
+.die-btn .lbl{ font-size:9px; letter-spacing:1px; color:var(--text-dim); }
+.die-btn:hover{ transform:translateY(-2px); }
+.die-btn.active{ box-shadow:0 0 0 2px currentColor, 0 0 22px currentColor; }
+.die-btn[data-die="d4"]{ color:#e07856; }
+.die-btn[data-die="d6"]{ color:#3ddbc0; }
+.die-btn[data-die="d8"]{ color:#7ea6ff; }
+.die-btn[data-die="d10"]{ color:#c76bd6; }
+.die-btn[data-die="d12"]{ color:#d6c25a; }
+.die-btn[data-die="d20"]{ color:#c23838; }
+.die-btn[data-die="d100"]{ color:#8affe0; }
+
+.tray-controls{ display:flex; gap:14px; flex-wrap:wrap; align-items:end; margin-bottom:16px; }
+.ctrl-group{ display:flex; flex-direction:column; gap:6px; }
+.ctrl-group label{ font-family:var(--font-display); font-size:10px; letter-spacing:2px; text-transform:uppercase; color:var(--text-dim); }
+.qty-select, .mod-input{
+  background:var(--void-2); border:1px solid var(--line); color:var(--text-fog);
+  padding:9px 10px; border-radius:4px; font-family:var(--font-mono); font-size:14px; width:110px;
+}
+.roll-btn{
+  margin-left:auto; padding:13px 26px; font-size:14px;
+}
+
+/* palco de animação */
+.stage{
+  min-height:150px; border:1px solid var(--line); border-radius:6px;
+  background:radial-gradient(ellipse at center, rgba(61,219,192,0.06), transparent 70%), var(--void-2);
+  display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden;
+}
+.stage .idle-msg{ color:var(--text-faint); font-family:var(--font-display); font-size:12px; letter-spacing:2px; text-transform:uppercase; }
+.die-visual{
+  width:64px; height:64px; border-radius:14px; background:var(--panel-2);
+  border:2px solid var(--teal-dim); display:flex; align-items:center; justify-content:center;
+  font-family:var(--font-mono); font-weight:700; font-size:22px; color:var(--text-fog);
+  box-shadow:0 0 0 rgba(61,219,192,0); margin:6px;
+}
+.die-visual.rolling{ animation:tumble 0.35s linear infinite; box-shadow:0 0 24px rgba(61,219,192,0.5); }
+@keyframes tumble{
+  0%{ transform:rotate(0deg) scale(1); }
+  50%{ transform:rotate(180deg) scale(0.92); }
+  100%{ transform:rotate(360deg) scale(1); }
+}
+.die-visual.revealed{ animation:settle 0.4s ease-out; border-color:var(--teal); box-shadow:0 0 28px rgba(61,219,192,0.45); }
+@keyframes settle{ 0%{ transform:scale(1.3); } 100%{ transform:scale(1); } }
+.stage-results{ display:flex; flex-wrap:wrap; justify-content:center; padding:16px; }
+.stage-total{
+  position:absolute; bottom:8px; right:14px; font-family:var(--font-display); font-size:11px; color:var(--text-dim);
+}
+
+.result-summary{ padding:14px 18px; }
+.result-line{ display:flex; justify-content:space-between; font-size:13px; padding:4px 0; color:var(--text-dim); }
+.result-line b{ color:var(--text-fog); font-family:var(--font-mono); }
+.result-final{
+  display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:10px;
+  border-top:1px solid var(--line); font-family:var(--font-display); font-size:13px; letter-spacing:1px;
+}
+.result-final .val{ font-size:26px; color:var(--teal); text-shadow:0 0 16px rgba(61,219,192,0.5); font-family:var(--font-mono); }
+
+/* ===== Direita: chat / histórico ===== */
+.right-col{ min-height:0; }
+.tabs{ display:flex; gap:4px; margin-bottom:12px; }
+.tab-btn{
+  flex:1; padding:8px; background:var(--void-2); border:1px solid var(--line); color:var(--text-dim);
+  font-family:var(--font-display); font-size:10px; letter-spacing:2px; text-transform:uppercase; border-radius:4px;
+}
+.tab-btn.active{ color:var(--teal); border-color:var(--teal-dim); background:var(--teal-ghost); }
+.tab-content{ flex:1; min-height:0; display:none; flex-direction:column; }
+.tab-content.active{ display:flex; }
+
+.feed{ flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding-right:4px; }
+.feed-item{
+  background:var(--void-2); border:1px solid var(--line); border-left:3px solid currentColor;
+  border-radius:4px; padding:9px 11px; animation:feedIn .25s ease-out;
+}
+@keyframes feedIn{ from{ opacity:0; transform:translateY(6px); } to{ opacity:1; transform:translateY(0); } }
+.feed-item .fi-top{ display:flex; justify-content:space-between; align-items:baseline; margin-bottom:3px; }
+.feed-item .fi-name{ font-weight:600; font-size:13px; }
+.feed-item .fi-time{ font-size:10px; color:var(--text-faint); font-family:var(--font-mono); }
+.feed-item .fi-detail{ font-size:12px; color:var(--text-dim); }
+.feed-item .fi-total{ font-family:var(--font-mono); font-weight:700; color:var(--text-fog); }
+.feed-item.system{ border-left-color:var(--text-faint); color:var(--text-faint); font-style:italic; font-size:12px; }
+.feed-item.chat-msg .fi-detail{ color:var(--text-fog); font-style:normal; }
+
+.chat-input-row{ display:flex; gap:8px; margin-top:10px; }
+.chat-input-row input{
+  flex:1; background:var(--void-2); border:1px solid var(--line); color:var(--text-fog);
+  padding:9px 10px; border-radius:4px; font-size:13px;
+}
+
+.hist-filters{ display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; }
+.hist-filters select, .hist-filters input{
+  background:var(--void-2); border:1px solid var(--line); color:var(--text-fog);
+  padding:6px 8px; border-radius:4px; font-size:11px; flex:1; min-width:80px;
+}
+.export-row{ display:flex; gap:6px; margin-top:10px; }
+.export-row button{ flex:1; font-size:10px; padding:8px; }
+
+/* toast */
+#toast-wrap{ position:fixed; top:18px; right:18px; z-index:50; display:flex; flex-direction:column; gap:8px; }
+.toast{
+  background:var(--panel); border:1px solid var(--teal-dim); border-left:3px solid var(--teal);
+  color:var(--text-fog); padding:10px 16px; border-radius:5px; font-size:13px; box-shadow:var(--shadow-deep);
+  animation:toastIn .25s ease-out; max-width:320px;
+}
+.toast.error{ border-color:var(--blood); border-left-color:var(--blood-bright); }
+@keyframes toastIn{ from{ opacity:0; transform:translateX(20px);} to{opacity:1; transform:translateX(0);} }
+
+/* overlay de encerramento */
+#closed-overlay{
+  display:none; position:fixed; inset:0; z-index:60; background:rgba(5,8,6,0.92);
+  align-items:center; justify-content:center; text-align:center; padding:24px;
+}
+#closed-overlay .box{ max-width:420px; }
+#closed-overlay h2{ font-family:var(--font-ritual); color:var(--blood-bright); text-shadow:0 0 20px rgba(194,56,56,0.4); }
+#closed-overlay p{ color:var(--text-dim); }
+
+.footer-note{ text-align:center; padding:14px; font-size:11px; color:var(--text-faint); font-family:var(--font-display); letter-spacing:1px; }
+
+/* utilitário: dots de status */
+.hidden{ display:none !important; }
+</style>
+</head>
+<body>
+
+<canvas id="fog-canvas"></canvas>
+<div class="vignette"></div>
+<div class="grain"></div>
+
+<div id="toast-wrap"></div>
+
+<div id="closed-overlay">
+  <div class="box">
+    <div class="glyph" style="font-size:32px;color:var(--blood-bright);">☠</div>
+    <h2>A sala foi encerrada</h2>
+    <p id="closed-msg">O Mestre fechou a porta. Nenhum eco retorna deste lugar.</p>
+    <button class="btn btn-primary" style="width:auto;padding:12px 24px;" onclick="location.reload()">Voltar ao Vestíbulo</button>
+  </div>
+</div>
+
+<div class="app-root">
+
+  <!-- ============================= TELA INICIAL ============================= -->
+  <section id="screen-landing">
+    <div class="landing-card">
+      <div class="brand">
+        <span class="glyph">⚄ ⚅ ⚀</span>
+        <h1>RPG Dice Room</h1>
+        <span class="sub">Câmara de Rolagens Compartilhadas</span>
+      </div>
+      <hr class="rule">
+
+      <div class="field">
+        <label for="input-name">Nome do Jogador</label>
+        <input type="text" id="input-name" maxlength="18" placeholder="Como você será chamado na sala">
+        <div class="hint" id="name-hint"></div>
+      </div>
+
+      <div class="field">
+        <label>Cor de Identidade</label>
+        <div class="color-grid" id="color-grid"></div>
+      </div>
+
+      <div class="field" style="text-align:center;">
+        <label style="text-align:left;">Avatar</label>
+        <div class="avatar-preview" id="avatar-preview">?</div>
+      </div>
+
+      <hr class="rule">
+
+      <button class="btn btn-primary" id="btn-create">Criar Sala &mdash; Tornar-se GM</button>
+
+      <div class="divider-or">— ou —</div>
+
+      <div class="join-row">
+        <input type="text" id="input-code" maxlength="6" placeholder="CÓDIGO">
+        <button class="btn btn-ghost" style="width:auto;white-space:nowrap;" id="btn-join">Entrar em Sala</button>
+      </div>
+      <div class="hint error" id="join-hint"></div>
+    </div>
+  </section>
+
+  <!-- ============================= APP PRINCIPAL ============================= -->
+  <section id="screen-app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="glyph">⚄</span>
+        <h2>RPG Dice Room</h2>
+        <div class="room-chip">
+          <span class="code" id="room-code-display">------</span>
+          <button id="btn-copy-code">Copiar</button>
+        </div>
+      </div>
+      <div class="topbar-left">
+        <span class="conn-state" id="conn-state"><span class="pip"></span> Conectado</span>
+        <div class="me-badge">
+          <span class="dot" id="me-dot"></span>
+          <span id="me-name">—</span>
+          <span class="gm-tag hidden" id="me-gm-tag">GM</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="layout">
+      <!-- SIDEBAR: JOGADORES + PAINEL GM -->
+      <aside class="panel">
+        <h3>Presentes <span class="count" id="player-count">0</span></h3>
+        <div class="player-list" id="player-list"></div>
+
+        <div class="gm-panel hidden" id="gm-panel">
+          <h3 style="margin-bottom:10px;">Painel do Mestre</h3>
+          <div class="lock-row">
+            <span>Bloquear novas entradas</span>
+            <div class="toggle" id="lock-toggle"></div>
+          </div>
+          <button class="btn btn-small" id="btn-clear-history" style="width:100%;margin-bottom:8px;">Limpar Histórico</button>
+          <button class="btn btn-small" id="btn-new-code" style="width:100%;margin-bottom:8px;">Gerar Novo Código</button>
+          <button class="btn btn-small" id="btn-save-log" style="width:100%;margin-bottom:8px;">Salvar Log Agora</button>
+          <button class="btn btn-danger btn-small" id="btn-close-room" style="width:100%;">Fechar Sala</button>
+        </div>
+      </aside>
+
+      <!-- CENTRO: MESA DE ROLAGEM -->
+      <main class="center-col">
+        <div class="panel dice-tray">
+          <h3>Mesa de Rolagem</h3>
+          <div class="dice-grid" id="dice-grid"></div>
+
+          <div class="tray-controls">
+            <div class="ctrl-group">
+              <label>Quantidade</label>
+              <select class="qty-select" id="qty-select">
+                <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+                <option value="4">4</option><option value="5">5</option><option value="10">10</option><option value="20">20</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label>Modificador</label>
+              <input type="text" class="mod-input" id="mod-input" placeholder="+0" value="+0">
+            </div>
+            <button class="btn btn-primary roll-btn" id="btn-roll">Rolar (Espaço)</button>
+          </div>
+
+          <div class="stage" id="stage">
+            <span class="idle-msg">Escolha um dado para invocar a sorte</span>
+          </div>
+        </div>
+
+        <div class="panel result-summary" id="result-panel" style="display:none;">
+          <h3>Resultado</h3>
+          <div class="result-line"><span>Rolagem</span><b id="res-dice">—</b></div>
+          <div class="result-line"><span>Soma dos dados</span><b id="res-sum">—</b></div>
+          <div class="result-line"><span>Modificador</span><b id="res-mod">—</b></div>
+          <div class="result-final"><span>Resultado Final</span><span class="val" id="res-final">—</span></div>
+        </div>
+      </main>
+
+      <!-- DIREITA: CHAT / HISTÓRICO -->
+      <aside class="panel right-col">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="feed">Rolagens</button>
+          <button class="tab-btn" data-tab="history">Histórico</button>
+        </div>
+
+        <div class="tab-content active" id="tab-feed">
+          <div class="feed" id="feed"></div>
+          <div class="chat-input-row">
+            <input type="text" id="chat-input" placeholder="Sussurrar algo à mesa..." maxlength="200">
+            <button class="btn btn-small btn-ghost" id="btn-chat-send">Enviar</button>
+          </div>
+        </div>
+
+        <div class="tab-content" id="tab-history">
+          <div class="hist-filters">
+            <select id="hist-filter-player"><option value="">Todos jogadores</option></select>
+            <select id="hist-filter-dice">
+              <option value="">Todos dados</option>
+              <option value="d4">D4</option><option value="d6">D6</option><option value="d8">D8</option>
+              <option value="d10">D10</option><option value="d12">D12</option><option value="d20">D20</option><option value="d100">D100</option>
+            </select>
+          </div>
+          <input type="text" id="hist-search" placeholder="Pesquisar no histórico..." style="width:100%;margin-bottom:10px;background:var(--void-2);border:1px solid var(--line);color:var(--text-fog);padding:8px 10px;border-radius:4px;font-size:12px;">
+          <div class="feed" id="history-list"></div>
+          <div class="export-row">
+            <button class="btn btn-ghost" id="export-txt">.TXT</button>
+            <button class="btn btn-ghost" id="export-json">.JSON</button>
+            <button class="btn btn-ghost" id="export-csv">.CSV</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="footer-note">Atalhos — Espaço: rolar novamente · Ctrl+R: repetir última rolagem · Esc: fechar painéis</div>
+  </section>
+
+</div>
+
+<script>
+/* =====================================================================
+   RPG DICE ROOM — script único e comentado.
+   Organizado em "módulos" por comentário (sem frameworks/bundlers):
+     1. Utilities        6. Audio
+     2. State            7. Dice Engine
+     3. Fog (ambiente)   8. History
+     4. UI / Landing     9. GM Panel
+     5. Networking (P2P) 10. Bootstrap
+   ===================================================================== */
+
+/* --------------------------- 1. UTILITIES --------------------------- */
+const Utils = (() => {
+  const COLORS = [
+    {name:'Vermelho', hex:'#c23838'}, {name:'Azul', hex:'#3d7fdb'},
+    {name:'Verde', hex:'#3ddb6b'}, {name:'Roxo', hex:'#a35ce0'},
+    {name:'Amarelo', hex:'#e0cf3d'}, {name:'Laranja', hex:'#e08a3d'},
+    {name:'Branco', hex:'#e8f2ef'}, {name:'Preto', hex:'#4a4a4a'},
+    {name:'Rosa', hex:'#e05fa8'}, {name:'Ciano', hex:'#3ddbc0'}
+  ];
+
+  // Gera inteiro aleatório uniforme em [1, max] usando crypto (nunca Math.random)
+  function secureRandomInt(max){
+    const range = max; // 1..max
+    const maxUint = 0xFFFFFFFF;
+    const limit = maxUint - (maxUint % range);
+    let buf = new Uint32Array(1);
+    let val;
+    do{
+      window.crypto.getRandomValues(buf);
+      val = buf[0];
+    } while(val >= limit);
+    return (val % range) + 1;
+  }
+
+  function randomRoomCode(len=6){
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sem O/0/I/1 pra evitar confusão
+    let out = '';
+    const buf = new Uint32Array(len);
+    window.crypto.getRandomValues(buf);
+    for(let i=0;i<len;i++) out += chars[buf[i] % chars.length];
+    return out;
+  }
+
+  function pad(n){ return n.toString().padStart(2,'0'); }
+  function nowTime(){ const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+  function nowDate(){ const d = new Date(); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`; }
+  function uid(){ return Date.now().toString(36) + Math.floor(secureRandomInt(999999)).toString(36); }
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function download(filename, content, mime){
+    const blob = new Blob([content], {type:mime});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+    document.body.removeChild(a); URL.revokeObjectURL(url);
+  }
+  function toast(msg, isError=false){
+    const wrap = document.getElementById('toast-wrap');
+    const el = document.createElement('div');
+    el.className = 'toast' + (isError ? ' error' : '');
+    el.textContent = msg;
+    wrap.appendChild(el);
+    setTimeout(()=>{ el.style.opacity='0'; el.style.transition='opacity .3s'; setTimeout(()=>el.remove(),300); }, 3800);
+  }
+
+  return { COLORS, secureRandomInt, randomRoomCode, nowTime, nowDate, uid, escapeHtml, download, toast };
+})();
+
+/* ----------------------------- 2. STATE ------------------------------ */
+const State = {
+  me: { id: null, name:'', color:'#3ddbc0', isGM:false },
+  roomCode: null,
+  isHost: false,
+  locked: false,
+  players: [],       // {peerId, name, color, isGM, online}
+  history: [],       // capped at 500
+  lastRoll: null,    // config for repeat (Ctrl+R)
+  connections: new Map(), // host only: peerId -> DataConnection
+  hostConn: null,     // client only: DataConnection to host
+  peer: null
+};
+
+/* ------------------------ 3. FOG / AMBIENTE --------------------------- */
+const Fog = (() => {
+  let canvas, ctx, w, h, particles = [];
+  function init(){
+    canvas = document.getElementById('fog-canvas');
+    ctx = canvas.getContext('2d');
+    resize();
+    window.addEventListener('resize', resize);
+    const n = 26;
+    for(let i=0;i<n;i++){
+      particles.push({
+        x: Math.random()*w, y: Math.random()*h,
+        r: 60 + Math.random()*160,
+        vx: (Math.random()-0.5)*0.06,
+        vy: (Math.random()-0.5)*0.03,
+        a: 0.02 + Math.random()*0.05
+      });
+    }
+    requestAnimationFrame(tick);
+  }
+  function resize(){ w = canvas.width = window.innerWidth; h = canvas.height = window.innerHeight; }
+  function tick(){
+    ctx.clearRect(0,0,w,h);
+    for(const p of particles){
+      p.x += p.vx; p.y += p.vy;
+      if(p.x < -p.r) p.x = w + p.r; if(p.x > w + p.r) p.x = -p.r;
+      if(p.y < -p.r) p.y = h + p.r; if(p.y > h + p.r) p.y = -p.r;
+      const g = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r);
+      g.addColorStop(0, `rgba(61,219,192,${p.a})`);
+      g.addColorStop(1, 'rgba(61,219,192,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+    }
+    requestAnimationFrame(tick);
+  }
+  return { init };
+})();
+
+/* --------------------------- 6. AUDIO --------------------------------- */
+// Sons sintetizados via Web Audio API — nenhum arquivo externo necessário.
+const Audio2 = (() => {
+  let ctx;
+  function getCtx(){ if(!ctx) ctx = new (window.AudioContext||window.webkitAudioContext)(); return ctx; }
+
+  function noiseBurst(duration, volume){
+    const ac = getCtx();
+    const bufferSize = ac.sampleRate * duration;
+    const buffer = ac.createBuffer(1, bufferSize, ac.sampleRate);
+    const data = buffer.getChannelData(0);
+    for(let i=0;i<bufferSize;i++) data[i] = (Math.random()*2-1) * (1 - i/bufferSize);
+    const src = ac.createBufferSource(); src.buffer = buffer;
+    const gain = ac.createGain(); gain.gain.value = volume;
+    const filter = ac.createBiquadFilter(); filter.type='bandpass'; filter.frequency.value = 800;
+    src.connect(filter); filter.connect(gain); gain.connect(ac.destination);
+    src.start();
+  }
+
+  function diceRattle(){
+    // várias rajadas curtas simulando dados batendo na mesa
+    for(let i=0;i<6;i++){
+      setTimeout(()=>noiseBurst(0.06, 0.12), i*90 + Math.random()*40);
+    }
+  }
+  function tone(freq, duration, type='sine', volume=0.08){
+    const ac = getCtx();
+    const osc = ac.createOscillator(); osc.type = type; osc.frequency.value = freq;
+    const gain = ac.createGain(); gain.gain.setValueAtTime(volume, ac.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + duration);
+    osc.connect(gain); gain.connect(ac.destination);
+    osc.start(); osc.stop(ac.currentTime + duration);
+  }
+  function connectSound(){ tone(220, 0.25, 'sine', 0.06); setTimeout(()=>tone(330,0.3,'sine',0.05),120); }
+  function disconnectSound(){ tone(180, 0.3, 'sawtooth', 0.04); }
+  function revealSound(){ tone(440, 0.18, 'triangle', 0.07); }
+
+  return { diceRattle, connectSound, disconnectSound, revealSound };
+})();
+
+/* ------------------------- 7. DICE ENGINE ------------------------------ */
+const DiceEngine = (() => {
+  const TYPES = ['d4','d6','d8','d10','d12','d20','d100'];
+  function sidesOf(type){ return parseInt(type.replace('d',''), 10); }
+  function rollSet(type, qty){
+    const sides = sidesOf(type);
+    const rolls = [];
+    for(let i=0;i<qty;i++) rolls.push(Utils.secureRandomInt(sides));
+    return rolls;
+  }
+  function parseModifier(str){
+    if(!str) return 0;
+    const s = str.trim();
+    if(s === '' || s === '+' ) return 0;
+    const n = parseInt(s, 10);
+    return isNaN(n) ? 0 : n;
+  }
+  return { TYPES, sidesOf, rollSet, parseModifier };
+})();
+
+/* =====================================================================
+   4. UI / LANDING
+   ===================================================================== */
+let selectedColor = Utils.COLORS[9]; // ciano por padrão, combina com o tema
+let selectedDie = 'd20';
+
+function buildColorGrid(){
+  const grid = document.getElementById('color-grid');
+  Utils.COLORS.forEach(c => {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'swatch' + (c.hex === selectedColor.hex ? ' selected' : '');
+    el.style.background = c.hex; el.style.color = c.hex;
+    el.title = c.name;
+    el.addEventListener('click', () => {
+      selectedColor = c;
+      document.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected'));
+      el.classList.add('selected');
+      updateAvatarPreview();
+    });
+    grid.appendChild(el);
+  });
+}
+function updateAvatarPreview(){
+  const name = document.getElementById('input-name').value.trim();
+  const av = document.getElementById('avatar-preview');
+  av.textContent = name ? name[0].toUpperCase() : '?';
+  av.style.background = selectedColor.hex;
+  av.style.color = selectedColor.hex;
+  av.style.setProperty('color', '#0a0a0a');
+  av.style.boxShadow = `0 0 24px ${selectedColor.hex}`;
+}
+
+function buildDiceGrid(){
+  const grid = document.getElementById('dice-grid');
+  grid.innerHTML = '';
+  DiceEngine.TYPES.forEach(type => {
+    const btn = document.createElement('button');
+    btn.className = 'die-btn' + (type === selectedDie ? ' active' : '');
+    btn.dataset.die = type;
+    btn.innerHTML = `<span class="face">${type.toUpperCase()}</span><span class="lbl">tocar</span>`;
+    btn.addEventListener('click', () => {
+      selectedDie = type;
+      document.querySelectorAll('.die-btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+    grid.appendChild(btn);
+  });
+}
+
+/* =====================================================================
+   5. NETWORKING (PeerJS) — camada P2P
+   O host cria um Peer cujo ID é o próprio código da sala (prefixado).
+   Jogadores conectam diretamente a esse ID. O host é a autoridade:
+   mantém lista de jogadores e histórico, e retransmite tudo (topologia
+   em estrela). Não há servidor próprio além da nuvem pública do PeerJS,
+   usada apenas para a sinalização inicial da conexão WebRTC.
+   ===================================================================== */
+const Net = (() => {
+  const PREFIX = 'diceroom-';
+  let heartbeatInterval = null;
+  let reconnectAttempts = 0;
+
+  // Config ICE: STUN públicos do Google + TURN público (Open Relay Project)
+  // O TURN é o "plano B" quando a conexão direta P2P falha por NAT restritivo
+  // (redes corporativas, algumas operadoras móveis, etc.) — sem ele, dois
+  // jogadores em redes diferentes podem simplesmente não conseguir se conectar.
+  const ICE_CONFIG = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'turn:openrelay.metered.ca:80', username:'openrelayproject', credential:'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443', username:'openrelayproject', credential:'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username:'openrelayproject', credential:'openrelayproject' }
+    ]
+  };
+
+  function createHost(roomCode){
+    return new Promise((resolve, reject) => {
+      const peer = new Peer(PREFIX + roomCode, { debug:2, config: ICE_CONFIG });
+      peer.on('open', id => { State.peer = peer; State.isHost = true; resolve(peer); });
+      peer.on('connection', conn => handleIncomingConnection(conn));
+      peer.on('error', err => {
+        console.error('[host peer error]', err.type, err);
+        if(err.type === 'unavailable-id'){ reject(new Error('Este código já está em uso. Tente novamente.')); }
+        else reject(err);
+      });
+      peer.on('disconnected', () => console.warn('[host] desconectado do broker de sinalização'));
+    });
+  }
+
+  function joinHost(roomCode, onFail){
+    return new Promise((resolve, reject) => {
+      const peer = new Peer({ debug:2, config: ICE_CONFIG });
+      peer.on('open', () => {
+        State.peer = peer;
+        const conn = peer.connect(PREFIX + roomCode, { reliable:true });
+        let settled = false;
+
+        // Log detalhado do estado ICE — abra o console (F12) durante o teste
+        // para ver exatamente em que fase a conexão está travando.
+        conn.on('iceStateChanged', state => console.log('[ICE state]', state));
+        conn.peerConnection && conn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+          console.log('[iceConnectionState]', conn.peerConnection.iceConnectionState);
+        });
+
+        conn.on('open', () => {
+          settled = true;
+          State.hostConn = conn;
+          attachClientHandlers(conn);
+          startHeartbeat(() => sendToHost({type:'ping'}));
+          resolve(conn);
+        });
+        conn.on('error', err => {
+          console.error('[conn error]', err);
+          if(!settled) reject(new Error('Erro na conexão de dados: ' + (err.message||err.type||err)));
+        });
+        setTimeout(()=>{
+          if(!settled) reject(new Error('Tempo esgotado (sala não respondeu — verifique se o código está correto e se o Mestre continua com o HTML aberto).'));
+        }, 12000);
+      });
+      peer.on('error', err => {
+        console.error('[peer error]', err.type, err);
+        if(err.type === 'peer-unavailable') reject(new Error('Sala não encontrada (código errado ou o Mestre fechou a sala).'));
+        else if(err.type === 'network') reject(new Error('Falha de rede ao contatar o servidor de sinalização (network).'));
+        else reject(new Error('Erro de conexão: ' + err.type));
+      });
+    });
+  }
+
+  function handleIncomingConnection(conn){
+    console.log('[host] nova conexão recebida de', conn.peer);
+    conn.peerConnection && conn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+      console.log('[host iceConnectionState]', conn.peer, conn.peerConnection.iceConnectionState);
+    });
+    conn.on('open', () => {
+      conn.on('data', data => HostLogic.onMessage(conn, data));
+      conn.on('close', () => HostLogic.onDisconnect(conn.peer));
+      conn.on('error', (err) => { console.error('[host conn error]', err); HostLogic.onDisconnect(conn.peer); });
+      State.connections.set(conn.peer, conn);
+    });
+  }
+
+  function attachClientHandlers(conn){
+    conn.on('data', data => ClientLogic.onMessage(data));
+    conn.on('close', () => ClientLogic.onHostLost());
+    conn.on('error', () => ClientLogic.onHostLost());
+  }
+
+  function broadcast(msg, exceptPeerId=null){
+    const json = JSON.stringify(msg);
+    for(const [pid, conn] of State.connections){
+      if(pid !== exceptPeerId && conn.open) conn.send(json);
+    }
+  }
+  function sendTo(peerId, msg){
+    const conn = State.connections.get(peerId);
+    if(conn && conn.open) conn.send(JSON.stringify(msg));
+  }
+  function sendToHost(msg){
+    if(State.hostConn && State.hostConn.open) State.hostConn.send(JSON.stringify(msg));
+  }
+
+  function startHeartbeat(pingFn){
+    stopHeartbeat();
+    heartbeatInterval = setInterval(pingFn, 5000);
+  }
+  function stopHeartbeat(){ if(heartbeatInterval) clearInterval(heartbeatInterval); }
+
+  function attemptClientReconnect(roomCode){
+    reconnectAttempts++;
+    if(reconnectAttempts > 6){ UI.showClosedOverlay('Conexão perdida com o Mestre da sala.'); return; }
+    setConnState(false);
+    setTimeout(() => {
+      joinHost(roomCode).then(() => {
+        reconnectAttempts = 0;
+        setConnState(true);
+        sendToHost({type:'rejoin', player: State.me});
+        Utils.toast('Reconectado à sala.');
+      }).catch(() => attemptClientReconnect(roomCode));
+    }, 1500 * reconnectAttempts);
+  }
+
+  function setConnState(online){
+    const el = document.getElementById('conn-state');
+    el.classList.toggle('offline', !online);
+    el.innerHTML = online ? '<span class="pip"></span> Conectado' : '<span class="pip"></span> Reconectando...';
+  }
+
+  return { createHost, joinHost, broadcast, sendTo, sendToHost, startHeartbeat, stopHeartbeat, attemptClientReconnect, setConnState, PREFIX };
+})();
+
+/* ---------------- Lógica do HOST (autoridade da sala) ------------------ */
+const HostLogic = (() => {
+  function onMessage(conn, raw){
+    let msg; try{ msg = JSON.parse(raw); } catch(e){ return; }
+    switch(msg.type){
+      case 'join': return handleJoin(conn, msg.player);
+      case 'rejoin': return handleRejoin(conn, msg.player);
+      case 'roll': return handleRoll(conn, msg.payload);
+      case 'chat': return handleChat(conn, msg.payload);
+      case 'ping': return conn.send(JSON.stringify({type:'pong'}));
+      default: return;
+    }
+  }
+
+  function handleJoin(conn, player){
+    if(State.locked){
+      conn.send(JSON.stringify({type:'join-rejected', reason:'A sala está bloqueada para novas entradas.'}));
+      return;
+    }
+    const nameTaken = State.players.some(p => p.name.toLowerCase() === player.name.toLowerCase());
+    if(nameTaken){
+      conn.send(JSON.stringify({type:'join-rejected', reason:'Esse nome já está em uso nesta sala.'}));
+      return;
+    }
+    const record = { peerId: conn.peer, name: player.name, color: player.color, isGM:false, online:true };
+    State.players.push(record);
+    conn.send(JSON.stringify({
+      type:'joined', you: record, roomCode: State.roomCode,
+      players: State.players, history: State.history, locked: State.locked
+    }));
+    Net.broadcast({type:'player-list', players: State.players}, conn.peer);
+    Net.broadcast({type:'system', text:`${player.name} entrou na sala.`}, conn.peer);
+    UI.renderPlayers(); UI.pushSystem(`${player.name} entrou na sala.`);
+    Audio2.connectSound();
+  }
+
+  function handleRejoin(conn, player){
+    const existing = State.players.find(p => p.name.toLowerCase() === player.name.toLowerCase());
+    if(existing){ existing.peerId = conn.peer; existing.online = true; }
+    else State.players.push({ peerId: conn.peer, name: player.name, color: player.color, isGM:false, online:true });
+    conn.send(JSON.stringify({
+      type:'joined', you: existing || player, roomCode: State.roomCode,
+      players: State.players, history: State.history, locked: State.locked
+    }));
+    Net.broadcast({type:'player-list', players: State.players}, conn.peer);
+    UI.renderPlayers();
+  }
+
+  function handleRoll(conn, payload){
+    const player = State.players.find(p => p.peerId === conn.peer);
+    if(!player) return;
+    const entry = buildHistoryEntry(player, payload);
+    pushHistory(entry);
+    Net.broadcast({type:'roll', entry});
+    UI.pushRoll(entry);
+  }
+
+  function handleChat(conn, payload){
+    const player = State.players.find(p => p.peerId === conn.peer);
+    if(!player) return;
+    const chatEntry = { id:Utils.uid(), name:player.name, color:player.color, text:payload.text, time:Utils.nowTime() };
+    Net.broadcast({type:'chat', entry:chatEntry});
+    UI.pushChat(chatEntry);
+  }
+
+  function onDisconnect(peerId){
+    const player = State.players.find(p => p.peerId === peerId);
+    State.players = State.players.filter(p => p.peerId !== peerId);
+    State.connections.delete(peerId);
+    if(player){
+      Net.broadcast({type:'player-list', players: State.players});
+      Net.broadcast({type:'system', text:`${player.name} saiu da sala.`});
+      UI.renderPlayers(); UI.pushSystem(`${player.name} saiu da sala.`);
+      Audio2.disconnectSound();
+    }
+  }
+
+  function buildHistoryEntry(player, payload){
+    return {
+      id: Utils.uid(), name: player.name, color: player.color,
+      diceType: payload.diceType, qty: payload.qty, rolls: payload.rolls,
+      sum: payload.sum, modifier: payload.modifier, final: payload.final,
+      date: Utils.nowDate(), time: Utils.nowTime()
+    };
+  }
+  function pushHistory(entry){
+    State.history.unshift(entry);
+    if(State.history.length > 500) State.history.pop();
+  }
+
+  function localRoll(payload){
+    // O próprio host também rola localmente (ele não conecta consigo mesmo)
+    const entry = buildHistoryEntry(State.me, payload);
+    pushHistory(entry);
+    Net.broadcast({type:'roll', entry});
+    UI.pushRoll(entry);
+  }
+  function localChat(text){
+    const chatEntry = { id:Utils.uid(), name:State.me.name, color:State.me.color, text, time:Utils.nowTime() };
+    Net.broadcast({type:'chat', entry:chatEntry});
+    UI.pushChat(chatEntry);
+  }
+
+  function kickPlayer(peerId){
+    const player = State.players.find(p => p.peerId === peerId);
+    if(!player) return;
+    Net.sendTo(peerId, {type:'kicked'});
+    const conn = State.connections.get(peerId);
+    if(conn) conn.close();
+    State.players = State.players.filter(p => p.peerId !== peerId);
+    State.connections.delete(peerId);
+    Net.broadcast({type:'player-list', players: State.players});
+    Net.broadcast({type:'system', text:`${player.name} foi expulso pelo Mestre.`});
+    UI.renderPlayers(); UI.pushSystem(`${player.name} foi expulso pelo Mestre.`);
+  }
+
+  function toggleLock(locked){
+    State.locked = locked;
+    Net.broadcast({type:'lock-state', locked});
+  }
+  function clearHistory(){
+    State.history = [];
+    Net.broadcast({type:'history-cleared'});
+    UI.renderHistory(); UI.pushSystem('O Mestre limpou o histórico.');
+  }
+  function closeRoom(){
+    Net.broadcast({type:'room-closed'});
+    setTimeout(()=>{ State.connections.forEach(c=>c.close()); if(State.peer) State.peer.destroy(); }, 300);
+  }
+
+  return { onMessage, onDisconnect, localRoll, localChat, kickPlayer, toggleLock, clearHistory, closeRoom };
+})();
+
+/* --------------- Lógica do CLIENTE (jogador não-GM) --------------------- */
+const ClientLogic = (() => {
+  function onMessage(raw){
+    let msg; try{ msg = JSON.parse(raw); } catch(e){ return; }
+    switch(msg.type){
+      case 'joined':
+        State.me.id = msg.you.peerId || State.peer.id;
+        State.roomCode = msg.roomCode;
+        State.players = msg.players; State.history = msg.history; State.locked = msg.locked;
+        UI.enterApp(); UI.renderPlayers(); UI.renderHistory();
+        break;
+      case 'join-rejected':
+        UI.showJoinError(msg.reason);
+        break;
+      case 'player-list':
+        State.players = msg.players; UI.renderPlayers();
+        break;
+      case 'roll':
+        State.history.unshift(msg.entry); if(State.history.length>500) State.history.pop();
+        UI.pushRoll(msg.entry); UI.renderHistory();
+        break;
+      case 'chat':
+        UI.pushChat(msg.entry);
+        break;
+      case 'system':
+        UI.pushSystem(msg.text);
+        break;
+      case 'lock-state':
+        State.locked = msg.locked;
+        break;
+      case 'history-cleared':
+        State.history = []; UI.renderHistory(); UI.pushSystem('O Mestre limpou o histórico.');
+        break;
+      case 'kicked':
+        UI.showClosedOverlay('Você foi expulso da sala pelo Mestre.');
+        break;
+      case 'room-closed':
+        UI.showClosedOverlay('A sala foi encerrada pelo GM.');
+        break;
+      case 'pong':
+        break;
+      default: return;
+    }
+  }
+  function onHostLost(){
+    Net.setConnState(false);
+    Net.attemptClientReconnect(State.roomCode);
+  }
+  function sendRoll(payload){ Net.sendToHost({type:'roll', payload}); }
+  function sendChat(text){ Net.sendToHost({type:'chat', payload:{text}}); }
+  return { onMessage, onHostLost, sendRoll, sendChat };
+})();
+
+/* =====================================================================
+   UI — orquestra tudo (renderização, eventos, animações)
+   ===================================================================== */
+const UI = (() => {
+
+  function enterApp(){
+    document.getElementById('screen-landing').style.display = 'none';
+    document.getElementById('screen-app').style.display = 'flex';
+    document.getElementById('room-code-display').textContent = State.roomCode;
+    document.getElementById('me-name').textContent = State.me.name;
+    document.getElementById('me-dot').style.background = State.me.color;
+    document.getElementById('me-dot').style.color = State.me.color;
+    document.getElementById('me-gm-tag').classList.toggle('hidden', !State.isHost);
+    document.getElementById('gm-panel').classList.toggle('hidden', !State.isHost);
+    buildDiceGrid();
+    buildHistFilterPlayers();
+  }
+
+  function showJoinError(reason){
+    const hint = document.getElementById('join-hint');
+    hint.textContent = reason;
+    document.getElementById('btn-join').disabled = false;
+  }
+
+  function showClosedOverlay(message){
+    document.getElementById('closed-msg').textContent = message;
+    document.getElementById('closed-overlay').style.display = 'flex';
+    Net.stopHeartbeat();
+  }
+
+  function renderPlayers(){
+    const list = document.getElementById('player-list');
+    list.innerHTML = '';
+    document.getElementById('player-count').textContent = State.players.length + (State.isHost ? 1 : 0);
+    if(State.isHost){
+      list.appendChild(playerRow({name:State.me.name, color:State.me.color, isGM:true, online:true}, null));
+    }
+    State.players.forEach(p => {
+      list.appendChild(playerRow(p, State.isHost ? p.peerId : null));
+    });
+    buildHistFilterPlayers();
+  }
+  function playerRow(p, kickPeerId){
+    const row = document.createElement('div'); row.className='player-row';
+    row.innerHTML = `
+      <div class="p-avatar" style="background:${p.color};color:${p.color};"><span style="color:#0a0a0a;">${Utils.escapeHtml(p.name[0]||'?').toUpperCase()}</span></div>
+      <div class="p-info">
+        <div class="p-name">${Utils.escapeHtml(p.name)} ${p.isGM ? '<span style="color:var(--blood-bright);font-size:9px;">(GM)</span>' : ''}</div>
+        <div class="p-status">${p.online === false ? 'reconectando...' : 'online'}</div>
+      </div>
+    `;
+    if(kickPeerId){
+      const btn = document.createElement('button');
+      btn.className = 'p-kick'; btn.textContent = 'Expulsar';
+      btn.addEventListener('click', () => HostLogic.kickPlayer(kickPeerId));
+      row.appendChild(btn);
+    }
+    return row;
+  }
+
+  function pushRoll(entry){
+    const feed = document.getElementById('feed');
+    const el = document.createElement('div');
+    el.className = 'feed-item'; el.style.color = entry.color;
+    const diceStr = entry.rolls.join(' · ');
+    const modStr = entry.modifier ? (entry.modifier>0?`+${entry.modifier}`:entry.modifier) : '+0';
+    el.innerHTML = `
+      <div class="fi-top"><span class="fi-name" style="color:${entry.color};">${Utils.escapeHtml(entry.name)}</span><span class="fi-time">${entry.time}</span></div>
+      <div class="fi-detail">rolou ${entry.qty}${entry.diceType} → [${diceStr}] ${modStr !== '+0' ? modStr : ''}</div>
+      <div class="fi-total">Total: ${entry.final}</div>
+    `;
+    feed.prepend(el);
+    trimFeed(feed);
+  }
+  function pushChat(entry){
+    const feed = document.getElementById('feed');
+    const el = document.createElement('div');
+    el.className = 'feed-item chat-msg'; el.style.color = entry.color;
+    el.innerHTML = `
+      <div class="fi-top"><span class="fi-name" style="color:${entry.color};">${Utils.escapeHtml(entry.name)}</span><span class="fi-time">${entry.time}</span></div>
+      <div class="fi-detail">${Utils.escapeHtml(entry.text)}</div>
+    `;
+    feed.prepend(el); trimFeed(feed);
+  }
+  function pushSystem(text){
+    const feed = document.getElementById('feed');
+    const el = document.createElement('div'); el.className='feed-item system';
+    el.textContent = `— ${text} —`;
+    feed.prepend(el); trimFeed(feed);
+  }
+  function trimFeed(feed){ while(feed.children.length > 200) feed.removeChild(feed.lastChild); }
+
+  function buildHistFilterPlayers(){
+    const sel = document.getElementById('hist-filter-player');
+    const current = sel.value;
+    const names = new Set();
+    if(State.isHost) names.add(State.me.name);
+    State.players.forEach(p=>names.add(p.name));
+    State.history.forEach(h=>names.add(h.name));
+    sel.innerHTML = '<option value="">Todos jogadores</option>' +
+      [...names].map(n=>`<option value="${Utils.escapeHtml(n)}">${Utils.escapeHtml(n)}</option>`).join('');
+    sel.value = current;
+  }
+
+  function renderHistory(){
+    const list = document.getElementById('history-list');
+    const playerFilter = document.getElementById('hist-filter-player').value;
+    const diceFilter = document.getElementById('hist-filter-dice').value;
+    const search = document.getElementById('hist-search').value.toLowerCase();
+    list.innerHTML = '';
+    State.history
+      .filter(h => !playerFilter || h.name === playerFilter)
+      .filter(h => !diceFilter || h.diceType === diceFilter)
+      .filter(h => !search || h.name.toLowerCase().includes(search) || String(h.final).includes(search))
+      .forEach(h => {
+        const el = document.createElement('div');
+        el.className = 'feed-item'; el.style.color = h.color;
+        el.innerHTML = `
+          <div class="fi-top"><span class="fi-name" style="color:${h.color};">${Utils.escapeHtml(h.name)}</span><span class="fi-time">${h.date} ${h.time}</span></div>
+          <div class="fi-detail">${h.qty}${h.diceType} → [${h.rolls.join(' · ')}]</div>
+          <div class="fi-total">Total: ${h.final}</div>
+        `;
+        list.appendChild(el);
+      });
+  }
+
+  /* ---- animação da rolagem no palco central ---- */
+  function animateRoll(diceType, qty, onDone){
+    const stage = document.getElementById('stage');
+    stage.innerHTML = '';
+    const container = document.createElement('div'); container.className='stage-results';
+    const visuals = [];
+    for(let i=0;i<qty;i++){
+      const v = document.createElement('div'); v.className='die-visual rolling';
+      v.textContent = '?';
+      container.appendChild(v); visuals.push(v);
+    }
+    stage.appendChild(container);
+    if(navigator.vibrate) navigator.vibrate(60);
+    Audio2.diceRattle();
+
+    const sides = DiceEngine.sidesOf(diceType);
+    const shuffleInterval = setInterval(() => {
+      visuals.forEach(v => v.textContent = Utils.secureRandomInt(sides));
+    }, 90);
+
+    setTimeout(() => {
+      clearInterval(shuffleInterval);
+      const rolls = DiceEngine.rollSet(diceType, qty);
+      visuals.forEach((v,i) => {
+        v.classList.remove('rolling'); v.classList.add('revealed');
+        v.textContent = rolls[i];
+      });
+      Audio2.revealSound();
+      onDone(rolls);
+    }, 2000);
+  }
+
+  function showResult(entry){
+    const panel = document.getElementById('result-panel');
+    panel.style.display = 'block';
+    document.getElementById('res-dice').textContent = `${entry.qty}${entry.diceType} → [${entry.rolls.join(', ')}]`;
+    document.getElementById('res-sum').textContent = entry.sum;
+    document.getElementById('res-mod').textContent = entry.modifier>=0?`+${entry.modifier}`:entry.modifier;
+    document.getElementById('res-final').textContent = entry.final;
+  }
+
+  return {
+    enterApp, showJoinError, showClosedOverlay, renderPlayers, pushRoll, pushChat, pushSystem,
+    renderHistory, animateRoll, showResult, buildHistFilterPlayers
+  };
+})();
+
+/* =====================================================================
+   10. BOOTSTRAP — ligação dos eventos de tela
+   ===================================================================== */
+document.addEventListener('DOMContentLoaded', () => {
+  Fog.init();
+  buildColorGrid();
+  updateAvatarPreview();
+
+  document.getElementById('input-name').addEventListener('input', updateAvatarPreview);
+
+  // ---------- CRIAR SALA ----------
+  document.getElementById('btn-create').addEventListener('click', async () => {
+    const name = document.getElementById('input-name').value.trim();
+    if(!validateName(name)) return;
+    State.me = { name, color: selectedColor.hex, isGM:true };
+    const roomCode = Utils.randomRoomCode();
+    document.getElementById('btn-create').disabled = true;
+    document.getElementById('btn-create').textContent = 'Abrindo portal...';
+    try{
+      await Net.createHost(roomCode);
+      State.roomCode = roomCode;
+      State.isHost = true;
+      UI.enterApp();
+      Utils.toast('Sala criada. Você é o Mestre desta câmara.');
+    }catch(err){
+      Utils.toast(err.message || 'Falha ao criar a sala.', true);
+      document.getElementById('btn-create').disabled = false;
+      document.getElementById('btn-create').textContent = 'Criar Sala — Tornar-se GM';
+    }
+  });
+
+  // ---------- ENTRAR NA SALA ----------
+  document.getElementById('btn-join').addEventListener('click', async () => {
+    const name = document.getElementById('input-name').value.trim();
+    if(!validateName(name)) return;
+    const code = document.getElementById('input-code').value.trim().toUpperCase();
+    if(!/^[A-Z0-9]{6}$/.test(code)){
+      document.getElementById('join-hint').textContent = 'Código inválido. Use os 6 caracteres fornecidos pelo Mestre.';
+      return;
+    }
+    State.me = { name, color: selectedColor.hex, isGM:false };
+    document.getElementById('btn-join').disabled = true;
+    document.getElementById('join-hint').textContent = '';
+    try{
+      const conn = await Net.joinHost(code);
+      State.roomCode = code;
+      conn.send(JSON.stringify({type:'join', player: State.me}));
+    }catch(err){
+      document.getElementById('join-hint').textContent = err.message || 'Não foi possível entrar na sala.';
+      document.getElementById('btn-join').disabled = false;
+    }
+  });
+
+  function validateName(name){
+    const hint = document.getElementById('name-hint');
+    if(!name){ hint.textContent = 'Digite um nome para continuar.'; hint.classList.add('error'); return false; }
+    if(name.length < 2){ hint.textContent = 'Nome muito curto.'; hint.classList.add('error'); return false; }
+    hint.textContent=''; hint.classList.remove('error');
+    return true;
+  }
+
+  // ---------- TOPBAR ----------
+  document.getElementById('btn-copy-code').addEventListener('click', () => {
+    navigator.clipboard.writeText(State.roomCode).then(()=>Utils.toast('Código copiado.'));
+  });
+
+  // ---------- ABAS ----------
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(c=>c.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('tab-'+btn.dataset.tab).classList.add('active');
+      if(btn.dataset.tab === 'history') UI.renderHistory();
+    });
+  });
+
+  // ---------- ROLAGEM ----------
+  document.getElementById('btn-roll').addEventListener('click', performRoll);
+  function performRoll(){
+    const qty = parseInt(document.getElementById('qty-select').value, 10);
+    const modifier = DiceEngine.parseModifier(document.getElementById('mod-input').value);
+    const diceType = selectedDie;
+    State.lastRoll = { diceType, qty, modifier };
+    UI.animateRoll(diceType, qty, (rolls) => {
+      const sum = rolls.reduce((a,b)=>a+b,0);
+      const final = sum + modifier;
+      const payload = { diceType, qty, rolls, sum, modifier, final };
+      document.querySelector('.stage-total')?.remove();
+      const stage = document.getElementById('stage');
+      const totalEl = document.createElement('div'); totalEl.className='stage-total';
+      totalEl.textContent = `Total: ${final}`; stage.appendChild(totalEl);
+      UI.showResult({...payload});
+      if(State.isHost) HostLogic.localRoll(payload);
+      else ClientLogic.sendRoll(payload);
+    });
+  }
+
+  // ---------- CHAT ----------
+  function sendChat(){
+    const input = document.getElementById('chat-input');
+    const text = input.value.trim();
+    if(!text) return;
+    if(State.isHost) HostLogic.localChat(text); else ClientLogic.sendChat(text);
+    input.value = '';
+  }
+  document.getElementById('btn-chat-send').addEventListener('click', sendChat);
+  document.getElementById('chat-input').addEventListener('keydown', e => { if(e.key === 'Enter') sendChat(); });
+
+  // ---------- HISTÓRICO: filtros / busca / export ----------
+  document.getElementById('hist-filter-player').addEventListener('change', UI.renderHistory);
+  document.getElementById('hist-filter-dice').addEventListener('change', UI.renderHistory);
+  document.getElementById('hist-search').addEventListener('input', UI.renderHistory);
+
+  document.getElementById('export-txt').addEventListener('click', () => {
+    const lines = State.history.map(h => `[${h.date} ${h.time}] ${h.name} rolou ${h.qty}${h.diceType} [${h.rolls.join(',')}] mod:${h.modifier} = ${h.final}`);
+    Utils.download(`historico-${State.roomCode}.txt`, lines.join('\n'), 'text/plain');
+  });
+  document.getElementById('export-json').addEventListener('click', () => {
+    Utils.download(`historico-${State.roomCode}.json`, JSON.stringify(State.history, null, 2), 'application/json');
+  });
+  document.getElementById('export-csv').addEventListener('click', () => {
+    const header = 'data,hora,jogador,dado,quantidade,rolagens,modificador,total\n';
+    const rows = State.history.map(h => `${h.date},${h.time},"${h.name}",${h.diceType},${h.qty},"${h.rolls.join('|')}",${h.modifier},${h.final}`);
+    Utils.download(`historico-${State.roomCode}.csv`, header + rows.join('\n'), 'text/csv');
+  });
+
+  // ---------- PAINEL GM ----------
+  document.getElementById('lock-toggle').addEventListener('click', function(){
+    const isOn = this.classList.toggle('on');
+    HostLogic.toggleLock(isOn);
+    Utils.toast(isOn ? 'Novas entradas bloqueadas.' : 'Sala reaberta para novas entradas.');
+  });
+  document.getElementById('btn-clear-history').addEventListener('click', () => {
+    if(confirm('Limpar todo o histórico de rolagens desta sala?')) HostLogic.clearHistory();
+  });
+  document.getElementById('btn-new-code').addEventListener('click', () => {
+    Utils.toast('Para gerar um novo código, feche esta sala e crie uma nova — todos os jogadores serão desconectados.', true);
+  });
+  document.getElementById('btn-save-log').addEventListener('click', () => {
+    Utils.download(`log-${State.roomCode}-${Date.now()}.json`, JSON.stringify(State.history, null, 2), 'application/json');
+    Utils.toast('Log salvo.');
+  });
+  document.getElementById('btn-close-room').addEventListener('click', () => {
+    if(confirm('Encerrar a sala para todos os jogadores?')) HostLogic.closeRoom();
+  });
+
+  // ---------- ATALHOS DE TECLADO ----------
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement.tagName;
+    if(tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if(document.getElementById('screen-app').style.display !== 'flex') return;
+    if(e.code === 'Space'){ e.preventDefault(); performRoll(); }
+    if(e.ctrlKey && e.key.toLowerCase() === 'r'){
+      e.preventDefault();
+      if(State.lastRoll){
+        document.querySelectorAll('.die-btn').forEach(b=>b.classList.toggle('active', b.dataset.die===State.lastRoll.diceType));
+        selectedDie = State.lastRoll.diceType;
+        document.getElementById('qty-select').value = State.lastRoll.qty;
+        document.getElementById('mod-input').value = State.lastRoll.modifier>=0?`+${State.lastRoll.modifier}`:State.lastRoll.modifier;
+        performRoll();
+      }
+    }
+    if(e.key === 'Escape'){
+      document.getElementById('result-panel').style.display = 'none';
+    }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if(State.isHost) HostLogic.closeRoom();
+  });
+});
+</script>
+</body>
+</html>
